@@ -1,0 +1,70 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <linux/input.h>
+#include "GUI.h"
+
+void TouchTask(void)
+{
+    printf("Linux Native Touch Task start\n");
+
+    // 1. 直接打开 Linux 标准输入设备，不用 tslib
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        printf("Error: Cannot open /dev/input/event0\n");
+        return; // 绝对不能用 exit(1) 退出整个程序
+    }
+
+    struct input_event ev;
+    int x = 0, y = 0, pressed = 0;
+    int last_x = 0, last_y = 0, last_pressed = 0;
+
+    while (1)
+    {
+        if (read(fd, &ev, sizeof(ev)) > 0)
+        {
+            if (ev.type == EV_ABS)
+            {
+                if (ev.code == ABS_X) x = ev.value;
+                if (ev.code == ABS_Y) y = ev.value;
+                if (ev.code == ABS_PRESSURE) pressed = (ev.value > 0);
+            }
+            else if (ev.type == EV_KEY && ev.code == BTN_TOUCH)
+            {
+                pressed = ev.value;
+            }
+            else if (ev.type == EV_SYN)
+            {
+                // 2. 去除迟钝的延迟和滤波，有变动直接上报
+                if (x != last_x || y != last_y || pressed != last_pressed)
+                {
+                    if (pressed)
+                    {
+                        // 【终极修改】：加入屏幕分辨率映射
+                        // 假设 X 最大值为 2048，Y 最大值为 3200 (根据你之前抓的包)
+                        int screen_x = x * 240 / 2048;
+                        int screen_y = y * 320 / 3200;
+
+                        // 如果左右反了，取消下面这行的注释：
+                        // screen_x = 240 - screen_x;
+                        // 如果上下反了，取消下面这行的注释：
+                        // screen_y = 320 - screen_y;
+
+                        GUI_TOUCH_StoreState(screen_x, screen_y);
+                    }
+                    else
+                    {
+                        GUI_TOUCH_StoreState(-1, -1); // 松开触摸
+                    }
+                    
+                    last_x = x;
+                    last_y = y;
+                    last_pressed = pressed;
+                }
+            }
+        }
+        usleep(10000); // 保留 10ms 休眠，防止 CPU 跑满
+    }
+}
